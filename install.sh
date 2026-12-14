@@ -13,8 +13,6 @@ WIFI_SSID="${WIFI_SSID:-}"
 WIFI_PASSWORD="${WIFI_PASSWORD:-}"
 WIFI_INTERFACE="${WIFI_INTERFACE:-}"
 WIFI_COUNTRY="${WIFI_COUNTRY:-}"
-XTEND_HOST_SET="${XTEND_HOST+x}"
-XTEND_HOST="${XTEND_HOST-}"
 CHECK_INTERVAL_SET="${CHECK_INTERVAL+x}"
 XTEND_CLIENT_IP_SET="${XTEND_CLIENT_IP+x}"
 CHECK_INTERVAL="${CHECK_INTERVAL-}"
@@ -28,7 +26,6 @@ EXISTING_WIFI_SSID=""
 EXISTING_WIFI_PASSWORD=""
 EXISTING_WIFI_INTERFACE=""
 EXISTING_WIFI_COUNTRY=""
-EXISTING_XTEND_HOST=""
 EXISTING_CHECK_INTERVAL=""
 EXISTING_XTEND_CLIENT_IP=""
 
@@ -48,8 +45,6 @@ if [[ -n "$WIFI_COUNTRY" ]]; then
     WIFI_COUNTRY_SET="true"
 fi
 
-[[ "$XTEND_HOST_SET" == x ]] && XTEND_HOST_SET="true" || XTEND_HOST_SET="false"
-
 [[ "$CHECK_INTERVAL_SET" == x ]] && CHECK_INTERVAL_SET="true" || CHECK_INTERVAL_SET="false"
 [[ "$XTEND_CLIENT_IP_SET" == x ]] && XTEND_CLIENT_IP_SET="true" || XTEND_CLIENT_IP_SET="false"
 
@@ -63,14 +58,13 @@ Options:
   --password <password>   Xtend Wi-Fi password
   --interface <name>      Wi-Fi interface name (optional, e.g. wlan0)
   --country <code>        Wi-Fi country code (optional, e.g. NL)
-  --xtend-host <address>  Xtend address (default: 10.20.30.1)
   --check-interval <sec>  Reconnect check interval in seconds (default: 60)
   --client-ip <cidr>      Static IP on the Xtend subnet (default: 10.20.30.2/24)
   --force                 Overwrite existing .env without prompting
   -h, --help              Show this help
 
 Environment variables (alternative to flags):
-  WIFI_SSID, WIFI_PASSWORD, WIFI_INTERFACE, WIFI_COUNTRY, XTEND_HOST,
+  WIFI_SSID, WIFI_PASSWORD, WIFI_INTERFACE, WIFI_COUNTRY,
   CHECK_INTERVAL, XTEND_CLIENT_IP
 EOF
 }
@@ -133,12 +127,6 @@ parse_args() {
                 WIFI_COUNTRY_SET="true"
                 shift 2
                 ;;
-            --xtend-host)
-                [[ $# -ge 2 && -n "$2" ]] || die "--xtend-host needs a value"
-                XTEND_HOST="$2"
-                XTEND_HOST_SET="true"
-                shift 2
-                ;;
             --check-interval)
                 [[ $# -ge 2 && -n "$2" ]] || die "--check-interval needs a value"
                 CHECK_INTERVAL="$2"
@@ -173,11 +161,11 @@ require_root() {
 }
 
 install_packages() {
-    log INFO "Installing required packages (nginx, wpasupplicant, iw)"
+    log INFO "Installing required packages (nginx, wpasupplicant, iw, curl)"
     command -v apt-get >/dev/null 2>&1 || die "This installer supports Debian/Raspberry Pi OS (apt-get) only"
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -y
-    apt-get install -y nginx wpasupplicant iw
+    apt-get install -y nginx wpasupplicant iw curl
 }
 
 install_files() {
@@ -201,7 +189,6 @@ load_existing_env_defaults() {
     EXISTING_WIFI_PASSWORD="$(read_env_value WIFI_PASSWORD)"
     EXISTING_WIFI_INTERFACE="$(read_env_value WIFI_INTERFACE)"
     EXISTING_WIFI_COUNTRY="$(read_env_value WIFI_COUNTRY)"
-    EXISTING_XTEND_HOST="$(read_env_value XTEND_HOST)"
     EXISTING_CHECK_INTERVAL="$(read_env_value CHECK_INTERVAL)"
     EXISTING_XTEND_CLIENT_IP="$(read_env_value XTEND_CLIENT_IP)"
 
@@ -219,10 +206,6 @@ load_existing_env_defaults() {
 
     if [[ "$WIFI_COUNTRY_SET" != "true" && -n "$EXISTING_WIFI_COUNTRY" ]]; then
         WIFI_COUNTRY="$EXISTING_WIFI_COUNTRY"
-    fi
-
-    if [[ "$XTEND_HOST_SET" != "true" && -n "$EXISTING_XTEND_HOST" ]]; then
-        XTEND_HOST="$EXISTING_XTEND_HOST"
     fi
 
     if [[ "$CHECK_INTERVAL_SET" != "true" ]] \
@@ -252,7 +235,6 @@ write_env_file() {
 
     CHECK_INTERVAL="${CHECK_INTERVAL:-60}"
     XTEND_CLIENT_IP="${XTEND_CLIENT_IP:-10.20.30.2/24}"
-    XTEND_HOST="${XTEND_HOST:-10.20.30.1}"
     [[ -n "$WIFI_SSID" && ${#WIFI_SSID} -le 32 ]] || die "WIFI_SSID must be 1–32 characters"
     [[ "$WIFI_PASSWORD" =~ ^.{8,63}$ ]] || die "WIFI_PASSWORD must be 8–63 characters"
     [[ "$CHECK_INTERVAL" =~ ^[0-9]+$ ]] || die "CHECK_INTERVAL must be a number"
@@ -262,14 +244,12 @@ write_env_file() {
     is_ipv4 "$client_ip" && ((10#$prefix <= 32)) || die "XTEND_CLIENT_IP must be in CIDR form, e.g. 10.20.30.2/24"
     [[ -z "$WIFI_INTERFACE" || "$WIFI_INTERFACE" =~ ^[[:alnum:]_.:-]+$ ]] || die "WIFI_INTERFACE contains invalid characters"
     [[ -z "$WIFI_COUNTRY" || "$WIFI_COUNTRY" =~ ^[A-Za-z]{2}$ ]] || die "WIFI_COUNTRY must be a two-letter country code"
-    is_ipv4 "$XTEND_HOST" || die "XTEND_HOST must be an IPv4 address"
 
     if [[ -f "$ENV_FILE" && "$FORCE" != "true" ]]; then
         if [[ "$WIFI_SSID" == "$EXISTING_WIFI_SSID" ]] \
             && [[ "$WIFI_PASSWORD" == "$EXISTING_WIFI_PASSWORD" ]] \
             && [[ "$WIFI_INTERFACE" == "$EXISTING_WIFI_INTERFACE" ]] \
             && [[ "$WIFI_COUNTRY" == "$EXISTING_WIFI_COUNTRY" ]] \
-            && [[ "$XTEND_HOST" == "$EXISTING_XTEND_HOST" ]] \
             && [[ "$CHECK_INTERVAL" == "$EXISTING_CHECK_INTERVAL" ]] \
             && [[ "$XTEND_CLIENT_IP" == "$EXISTING_XTEND_CLIENT_IP" ]]; then
             log INFO "Existing $ENV_FILE already matches requested values"
@@ -288,8 +268,8 @@ write_env_file() {
         temporary_env="$(mktemp "$INSTALL_DIR/.env.XXXXXX")"
         trap 'rm -f "$temporary_env"' RETURN
         {
-            printf 'WIFI_SSID=%s\nWIFI_PASSWORD=%s\nCHECK_INTERVAL=%s\nXTEND_CLIENT_IP=%s\nXTEND_HOST=%s\n' \
-                "$WIFI_SSID" "$WIFI_PASSWORD" "$CHECK_INTERVAL" "$XTEND_CLIENT_IP" "$XTEND_HOST"
+            printf 'WIFI_SSID=%s\nWIFI_PASSWORD=%s\nCHECK_INTERVAL=%s\nXTEND_CLIENT_IP=%s\n' \
+                "$WIFI_SSID" "$WIFI_PASSWORD" "$CHECK_INTERVAL" "$XTEND_CLIENT_IP"
             [[ -z "$WIFI_INTERFACE" ]] || printf 'WIFI_INTERFACE=%s\n' "$WIFI_INTERFACE"
             [[ -z "$WIFI_COUNTRY" ]] || printf 'WIFI_COUNTRY=%s\n' "$WIFI_COUNTRY"
         } >"$temporary_env"
@@ -304,7 +284,6 @@ write_env_file() {
 
 configure_nginx() {
     log INFO "Configuring nginx site"
-
     install -m 0644 "$INSTALL_DIR/xtend-proxy.nginx.conf" "$NGINX_AVAILABLE_DIR/xtend-proxy"
     # Do not remove the distribution's default site: it may serve another app.
     # Port 8080 does not conflict with it.

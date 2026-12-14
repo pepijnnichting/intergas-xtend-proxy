@@ -5,12 +5,16 @@ point van een Intergas Xtend én de Xtend bereikbaar maken vanaf je thuisnetwerk
 Home Assistant praat met de Pi op poort `8080`; de Pi proxy't vervolgens naar de
 Xtend op `10.20.30.1`.
 
+Dit adres is bewust vast in de proxy. Het LAN-IP van de Raspberry Pi is de
+enige host waarop Home Assistant de proxy aanspreekt; het Xtend-adres hoeft
+daarom niet te worden geconfigureerd.
+
 De Wi-Fi-interface wordt exclusief beheerd door `wpa_supplicant`. Gebruik voor
 de Pi dus bij voorkeur ethernet voor je normale thuisnetwerkverbinding.
 
 ## Wat de installer doet
 
-- installeert `nginx`, `wpasupplicant` en `iw`;
+- installeert `nginx`, `wpasupplicant`, `iw` en `curl`;
 - schrijft de configuratie met alleen root-leesrechten naar
   `/opt/intergas-xtend-proxy/.env`;
 - installeert en start de Wi-Fi-monitor als systemd-service;
@@ -55,13 +59,17 @@ curl http://<PI_IP>:8080/healthz
 curl "http://<PI_IP>:8080/api/stats/values?fields=79b3"
 ```
 
+`/healthz` vraagt één veld op bij de Xtend. Het antwoord is alleen `200`
+wanneer de Xtend bereikbaar is; bij een timeout of verbindingsfout geeft
+nginx een gateway-fout terug.
+
 De webinterface van de Xtend is beschikbaar op `http://<PI_IP>:8080/`.
 
 ## Configuratie en onderhoud
 
 De configuratie staat in `/opt/intergas-xtend-proxy/.env`. Het is een eenvoudig
 `KEY=value`-bestand. Ondersteunde sleutels zijn `WIFI_SSID`, `WIFI_PASSWORD`,
-`WIFI_INTERFACE`, `WIFI_COUNTRY`, `CHECK_INTERVAL`, `XTEND_HOST` en
+`WIFI_INTERFACE`, `WIFI_COUNTRY`, `CHECK_INTERVAL` en
 `XTEND_CLIENT_IP`. Opmerkingen beginnen met `#`; andere of dubbele sleutels
 worden bewust geweigerd zodat typefouten meteen zichtbaar zijn.
 

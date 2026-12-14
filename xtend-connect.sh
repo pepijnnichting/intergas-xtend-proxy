@@ -8,6 +8,7 @@ IFS=$'\n\t'
 readonly SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 readonly CONFIG_FILE="${CONFIG_FILE:-$SCRIPT_DIR/.env}"
 readonly RUNTIME_DIR="/run/intergas-xtend-proxy"
+readonly XTEND_HOST="10.20.30.1"
 
 log() { local level="$1"; shift; printf '[%(%Y-%m-%d %H:%M:%S)T] [%s] %s\n' -1 "$level" "$*"; }
 die() { log ERROR "$*"; exit 1; }
@@ -27,7 +28,6 @@ validate_config() {
     [[ "$CHECK_INTERVAL" =~ ^[0-9]+$ ]] && ((CHECK_INTERVAL >= 5)) || die "CHECK_INTERVAL must be a number >= 5"
     [[ -z "$WIFI_INTERFACE" || "$WIFI_INTERFACE" =~ ^[[:alnum:]_.:-]+$ ]] || die "WIFI_INTERFACE contains invalid characters"
     [[ -z "$WIFI_COUNTRY" || "$WIFI_COUNTRY" =~ ^[A-Za-z]{2}$ ]] || die "WIFI_COUNTRY must be a two-letter country code"
-    is_ipv4 "$XTEND_HOST" || die "XTEND_HOST must be an IPv4 address"
     local client_ip prefix
     [[ "$XTEND_CLIENT_IP" =~ ^([^/]+)/([0-9]{1,2})$ ]] || die "XTEND_CLIENT_IP must be IPv4 CIDR notation"
     client_ip="${BASH_REMATCH[1]}"; prefix="${BASH_REMATCH[2]}"
@@ -45,13 +45,13 @@ load_config() {
         [[ -z "$line" || "$line" == \#* ]] && continue
         [[ "$line" == *=* ]] || die "Invalid configuration at line $line_number (expected KEY=value)"
         key="${line%%=*}"; value="${line#*=}"
-        [[ "$key" =~ ^(WIFI_SSID|WIFI_PASSWORD|WIFI_INTERFACE|WIFI_COUNTRY|CHECK_INTERVAL|XTEND_HOST|XTEND_CLIENT_IP)$ ]] || die "Unknown configuration key '$key' at line $line_number"
+        [[ "$key" =~ ^(WIFI_SSID|WIFI_PASSWORD|WIFI_INTERFACE|WIFI_COUNTRY|CHECK_INTERVAL|XTEND_CLIENT_IP)$ ]] || die "Unknown configuration key '$key' at line $line_number"
         [[ -z "${values[$key]+x}" ]] || die "Duplicate configuration key '$key'"
         values[$key]="$value"
     done <"$CONFIG_FILE"
     WIFI_SSID="${values[WIFI_SSID]:-}"; WIFI_PASSWORD="${values[WIFI_PASSWORD]:-}"
     WIFI_INTERFACE="${values[WIFI_INTERFACE]:-}"; WIFI_COUNTRY="${values[WIFI_COUNTRY]:-}"
-    CHECK_INTERVAL="${values[CHECK_INTERVAL]:-60}"; XTEND_HOST="${values[XTEND_HOST]:-10.20.30.1}"
+    CHECK_INTERVAL="${values[CHECK_INTERVAL]:-60}"
     XTEND_CLIENT_IP="${values[XTEND_CLIENT_IP]:-10.20.30.2/24}"
     validate_config
 }
@@ -113,7 +113,14 @@ start_wpa_supplicant() {
 wpa_status_field() { wpa_cli -p "$RUNTIME_DIR" -i "$WIFI_INTERFACE" status 2>/dev/null | awk -F= -v key="$1" '$1 == key { print substr($0, length(key) + 2); exit }'; }
 wifi_connected() { [[ "$(wpa_status_field wpa_state)" == COMPLETED && "$(wpa_status_field ssid)" == "$WIFI_SSID" ]]; }
 ensure_xtend_address() { ip address replace "$XTEND_CLIENT_IP" dev "$WIFI_INTERFACE"; }
-xtend_reachable() { ping -c 1 -W 2 -I "$WIFI_INTERFACE" "$XTEND_HOST" >/dev/null 2>&1; }
+xtend_reachable() {
+    curl --fail --silent --show-error \
+        --interface "$WIFI_INTERFACE" \
+        --connect-timeout 2 \
+        --max-time 5 \
+        "http://$XTEND_HOST/api/stats/values?fields=79b3" 2>/dev/null \
+        | grep -q '"stats"[[:space:]]*:'
+}
 connect_wifi() {
     local attempt state; log INFO "Connecting '$WIFI_INTERFACE' to '$WIFI_SSID'"
     stop_wpa_supplicant; start_wpa_supplicant
@@ -128,7 +135,7 @@ trap cleanup EXIT INT TERM
 
 main() {
     local current_ssid last_state=unknown command
-    for command in awk ip iw ping wpa_cli wpa_passphrase wpa_supplicant install mktemp; do require_command "$command"; done
+    for command in awk curl ip iw wpa_cli wpa_passphrase wpa_supplicant install mktemp; do require_command "$command"; done
     load_config; detect_wifi_interface
     log INFO "Starting Wi-Fi monitor (interface=$WIFI_INTERFACE, Xtend=$XTEND_HOST, interval=${CHECK_INTERVAL}s)"
     while true; do
