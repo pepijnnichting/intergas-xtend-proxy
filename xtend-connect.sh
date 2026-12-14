@@ -45,10 +45,13 @@ load_config() {
         [[ -z "$line" || "$line" == \#* ]] && continue
         [[ "$line" == *=* ]] || die "Invalid configuration at line $line_number (expected KEY=value)"
         key="${line%%=*}"; value="${line#*=}"
-        [[ "$key" =~ ^(WIFI_SSID|WIFI_PASSWORD|WIFI_INTERFACE|WIFI_COUNTRY|CHECK_INTERVAL|XTEND_CLIENT_IP)$ ]] || die "Unknown configuration key '$key' at line $line_number"
+        [[ "$key" =~ ^(WIFI_SSID|WIFI_PASSWORD|WIFI_INTERFACE|WIFI_COUNTRY|CHECK_INTERVAL|XTEND_CLIENT_IP|XTEND_HOST)$ ]] || die "Unknown configuration key '$key' at line $line_number"
         [[ -z "${values[$key]+x}" ]] || die "Duplicate configuration key '$key'"
         values[$key]="$value"
     done <"$CONFIG_FILE"
+    if [[ -n "${values[XTEND_HOST]:-}" && "${values[XTEND_HOST]}" != "$XTEND_HOST" ]]; then
+        die "XTEND_HOST is not configurable; the Xtend must remain at $XTEND_HOST"
+    fi
     WIFI_SSID="${values[WIFI_SSID]:-}"; WIFI_PASSWORD="${values[WIFI_PASSWORD]:-}"
     WIFI_INTERFACE="${values[WIFI_INTERFACE]:-}"; WIFI_COUNTRY="${values[WIFI_COUNTRY]:-}"
     CHECK_INTERVAL="${values[CHECK_INTERVAL]:-60}"
@@ -95,11 +98,23 @@ set_networkmanager_unmanaged() { command -v nmcli >/dev/null 2>&1 && nmcli devic
 wpa_running() {
     local pid_file pid; pid_file="$(wpa_pid_file)"; [[ -f "$pid_file" ]] || return 1
     pid="$(<"$pid_file")"; [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" >/dev/null 2>&1
+    [[ -S "$(wpa_ctrl_socket)" ]]
 }
 stop_wpa_supplicant() {
-    local pid_file pid; pid_file="$(wpa_pid_file)"
+    local pid_file pid attempt; pid_file="$(wpa_pid_file)"
     [[ ! -S "$(wpa_ctrl_socket)" ]] || wpa_cli -p "$RUNTIME_DIR" -i "$WIFI_INTERFACE" terminate >/dev/null 2>&1 || true
-    if [[ -f "$pid_file" ]]; then pid="$(<"$pid_file")"; [[ ! "$pid" =~ ^[0-9]+$ ]] || kill "$pid" >/dev/null 2>&1 || true; rm -f "$pid_file"; fi
+    if [[ -f "$pid_file" ]]; then
+        pid="$(<"$pid_file")"
+        if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" >/dev/null 2>&1; then
+            kill "$pid" >/dev/null 2>&1 || true
+            for ((attempt = 1; attempt <= 20; attempt++)); do
+                kill -0 "$pid" >/dev/null 2>&1 || break
+                sleep 0.1
+            done
+            kill -9 "$pid" >/dev/null 2>&1 || true
+        fi
+        rm -f "$pid_file"
+    fi
     ip addr flush dev "$WIFI_INTERFACE" scope global >/dev/null 2>&1 || true
 }
 start_wpa_supplicant() {
@@ -135,7 +150,7 @@ trap cleanup EXIT INT TERM
 
 main() {
     local current_ssid last_state=unknown command
-    for command in awk curl ip iw wpa_cli wpa_passphrase wpa_supplicant install mktemp; do require_command "$command"; done
+    for command in awk curl grep ip iw sleep wpa_cli wpa_passphrase wpa_supplicant install mktemp; do require_command "$command"; done
     load_config; detect_wifi_interface
     log INFO "Starting Wi-Fi monitor (interface=$WIFI_INTERFACE, Xtend=$XTEND_HOST, interval=${CHECK_INTERVAL}s)"
     while true; do

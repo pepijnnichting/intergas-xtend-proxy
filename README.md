@@ -73,6 +73,9 @@ De configuratie staat in `/opt/intergas-xtend-proxy/.env`. Het is een eenvoudig
 `XTEND_CLIENT_IP`. Opmerkingen beginnen met `#`; andere of dubbele sleutels
 worden bewust geweigerd zodat typefouten meteen zichtbaar zijn.
 
+Een bestaand `.env`-bestand met `XTEND_HOST=10.20.30.1` blijft compatibel.
+Een ander waarde wordt bewust geweigerd, omdat het Xtend-adres vast is.
+
 Na een handmatige wijziging:
 
 ```sh
